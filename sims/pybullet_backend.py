@@ -59,8 +59,67 @@ class PyBulletBackend(SwarmBackend):
         self.action = np.zeros((n, 4))
         self.obs, *_ = self.env.step(self.action)
         self.z_target = np.full(n, 0.05)
+        self._setup_view()
         self.takeoff(duration=2.5)
         return self.get_positions()
+
+    # --- visualisation (GUI only) ----------------------------------------
+    COLORS = [[0.12, 0.47, 0.71], [1.0, 0.5, 0.05], [0.17, 0.63, 0.17], [0.84, 0.15, 0.16],
+              [0.58, 0.4, 0.74], [0.55, 0.34, 0.29], [0.89, 0.47, 0.76], [0.5, 0.5, 0.5],
+              [0.74, 0.74, 0.13], [0.09, 0.75, 0.81]]
+
+    def _setup_view(self):
+        if not self.gui:
+            return
+        import pybullet as p
+        cid = self.env.getPyBulletClient()
+        try:
+            p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=cid)  # hide side panels
+            p.resetDebugVisualizerCamera(cameraDistance=6.5, cameraYaw=0, cameraPitch=-65,
+                                         cameraTargetPosition=[0, 0, 0], physicsClientId=cid)
+            a = self.arena  # room outline on the floor
+            corners = [(a.xmin, a.ymin), (a.xmax, a.ymin), (a.xmax, a.ymax), (a.xmin, a.ymax)]
+            for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]):
+                p.addUserDebugLine([x0, y0, 0.01], [x1, y1, 0.01], [0.2, 0.2, 0.2], 2, physicsClientId=cid)
+        except Exception as e:
+            print("[view] camera setup skipped:", e)
+        self._prev = None
+        self._text_id = -1
+        self._slot_ids = []
+        self._last_slots = None
+        self._vis_k = 0
+
+    def visualize(self, label, slots):
+        """Trails behind each drone, an X at each target slot, and the current behavior as text."""
+        if not self.gui:
+            return
+        import pybullet as p
+        cid = self.env.getPyBulletClient()
+        self._vis_k += 1
+        if self._vis_k % 4:
+            return
+        try:
+            P = self.positions3d()
+            if self._prev is not None:
+                for j in range(self.n):
+                    p.addUserDebugLine(self._prev[j], P[j], self.COLORS[j % 10], 3, lifeTime=4.0,
+                                       physicsClientId=cid)
+            self._prev = P.copy()
+            kw = {"replaceItemUniqueId": self._text_id} if self._text_id >= 0 else {}
+            self._text_id = p.addUserDebugText(label, [self.arena.xmin + 0.2, self.arena.ymax + 0.3, 1.8],
+                                               [0, 0, 0], textSize=1.6, physicsClientId=cid, **kw)
+            if slots is not None and (self._last_slots is None or np.abs(slots - self._last_slots).max() > 0.05):
+                for i in self._slot_ids:
+                    p.removeUserDebugItem(i, physicsClientId=cid)
+                self._slot_ids = []
+                for j, (x, y) in enumerate(slots):
+                    c, z, d = self.COLORS[j % 10], self.z_target[j], 0.08
+                    self._slot_ids.append(p.addUserDebugLine([x - d, y - d, z], [x + d, y + d, z], c, 2, physicsClientId=cid))
+                    self._slot_ids.append(p.addUserDebugLine([x - d, y + d, z], [x + d, y - d, z], c, 2, physicsClientId=cid))
+                self._last_slots = np.array(slots, copy=True)
+        except Exception as e:
+            print("[view] visualize disabled:", e)
+            self.gui = False
 
     # --- helpers --------------------------------------------------------
     def _tick(self, target_xyz, target_vel_xyz):

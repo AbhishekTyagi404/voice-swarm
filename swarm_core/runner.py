@@ -105,6 +105,8 @@ class SwarmRunner:
                 self.backend.takeoff(ids=ups)
             self._landed_prev = self.planner.landed.copy()
         self.backend.send_velocities(v, dt)
+        if hasattr(self.backend, "visualize"):
+            self.backend.visualize(self.planner.label, None if self.planner.orbit else self.planner.slots)
         self._measure()
 
     def _measure(self):
