@@ -28,6 +28,28 @@ pip install -r requirements.txt
 export ANTHROPIC_API_KEY=sk-...        # optional; without it the rule parser is used
 ```
 
+## Windows (recommended for development: VS Code, full CPU/GPU, mic works directly)
+
+```powershell
+# 1. Visual Studio Build Tools 2022 -> workload "Desktop development with C++" (pybullet compiles from source)
+# 2. Miniconda for Windows, then in "Anaconda Prompt":
+conda create -n drones python=3.12 -y
+conda activate drones
+git clone https://github.com/learnsyslab/gym-pybullet-drones.git
+cd gym-pybullet-drones
+pip install -e .            # pulls torch + stable-baselines3 too (large download)
+python gym_pybullet_drones\examples\pid.py
+cd ..\voice-swarm
+pip install -r requirements.txt
+python scripts\voice_demo.py --script
+python scripts\voice_demo.py --voice        # mic works natively, no client needed
+```
+If the pybullet build fails, try `conda install -c conda-forge pybullet` first, then `pip install -e .` again, and send the error.
+
+In VS Code: open the `voice-swarm` folder, select the `drones` conda interpreter (Ctrl+Shift+P, "Python: Select Interpreter"), and use the Testing panel for pytest.
+
+**What stays in the VM:** ROS 2 Humble, Crazyswarm2 (lab hardware later), and your C++ SLAM stack. For the SLAM stretch goal, the simulator on Windows streams camera frames to the VM over the network, using the same pattern as the HTTP command API.
+
 ## VMware (Ubuntu 22.04 + ROS 2 Humble) on a Windows host
 
 - VM settings → Display → enable **Accelerate 3D graphics** (PyBullet GUI needs OpenGL); give the VM ≥ 4 cores, ≥ 8 GB RAM.
