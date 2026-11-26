@@ -28,6 +28,13 @@ pip install -r requirements.txt
 export ANTHROPIC_API_KEY=sk-...        # optional; without it the rule parser is used
 ```
 
+## VMware (Ubuntu 22.04 + ROS 2 Humble) on a Windows host
+
+- VM settings → Display → enable **Accelerate 3D graphics** (PyBullet GUI needs OpenGL); give the VM ≥ 4 cores, ≥ 8 GB RAM.
+- Use the conda env above for this repo; keep ROS 2 Humble on system Python 3.10 for Crazyswarm2 later. Don't `source /opt/ros/humble/setup.bash` in the conda shell.
+- Network: set the VM adapter to **Bridged** (or NAT + port forward 8765), and get the VM IP with `hostname -I`.
+- Voice: run the simulator in the VM with `--serve 8765`, and run `voice/voice_client.py` on **Windows** (where the mic is). This is the same setup as the Vision Pro: a device that does speech-to-text and POSTs text to the swarm server.
+
 ## Run
 
 ```bash
@@ -35,6 +42,8 @@ python scripts/voice_demo.py --script               # scripted meeting demo in P
 python scripts/voice_demo.py                        # type commands in the terminal
 python scripts/voice_demo.py --voice                # press Enter, speak for 4 s
 python scripts/voice_demo.py --backend kinematic    # no PyBullet needed
+python scripts/voice_demo.py --serve 8765           # accept commands over HTTP (Vision Pro / voice_client.py)
+# on Windows:  python voice/voice_client.py --server http://<VM-IP>:8765
 
 python -m pytest -q                                              # safety tests
 python scripts/acceptance_test.py --backend kinematic --runs 30  # fast gate
@@ -54,6 +63,8 @@ python eval/evaluate.py --llm                                    # parser accura
 | `sims/backends.py` | `SwarmBackend` interface, kinematic sim, Crazyswarm2 sketch |
 | `sims/pybullet_backend.py` | gym-pybullet-drones backend; `camera_rgbd()` for the SLAM stretch goal |
 | `voice/whisper_listener.py` | push-to-talk speech-to-text (faster-whisper, local) |
+| `voice/voice_client.py` | Vision Pro stand-in: mic → Whisper → `POST /command` (run on the Windows host) |
+| `swarm_core/command_server.py` | HTTP API: `POST /command {"text"}`, `GET /state`; the contract the visionOS app will use |
 | `scripts/` | `voice_demo.py`, `acceptance_test.py`, 2D `kinematic_demo.py` / `app_2d.py` |
 | `eval/` | parser evaluation set + results |
 | `perception/` | SLAM bridge (stretch goal, see `perception/README.md`) |

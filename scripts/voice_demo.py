@@ -5,6 +5,7 @@
   python scripts/voice_demo.py --script             # run the scripted meeting demo
   python scripts/voice_demo.py --backend kinematic  # no PyBullet needed (matplotlib view)
   python scripts/voice_demo.py --parser rules       # offline, no API key
+  python scripts/voice_demo.py --serve 8765         # accept commands from Vision Pro / voice_client.py
 """
 from __future__ import annotations
 
@@ -48,6 +49,8 @@ def main():
     ap.add_argument("--script", action="store_true")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--serve", type=int, default=0, metavar="PORT",
+                    help="accept commands over HTTP (Vision Pro app / voice_client.py), e.g. 8765")
     args = ap.parse_args()
 
     arena = Arena()
@@ -73,6 +76,10 @@ def main():
         backend.shutdown()
         return
 
+    if args.serve:
+        from swarm_core.command_server import start_server
+        start_server(worker, runner.state, port=args.serve)
+
     listener = None
     if args.voice:
         from voice.whisper_listener import WhisperListener
@@ -80,7 +87,10 @@ def main():
 
     def read_input():
         while True:
-            line = input("command (Enter = speak) > " if listener else "command > ").strip()
+            try:
+                line = input("command (Enter = speak) > " if listener else "command > ").strip()
+            except EOFError:  # no terminal (e.g. running as a pure --serve server)
+                return
             if line in ("q", "quit", "exit"):
                 os._exit(0)
             if not line and listener:

@@ -198,7 +198,7 @@ class SwarmPlanner:
             push = (d / dist[..., None] ** 2) * close[..., None]
             v += self.k_rep * push.sum(1)
         speed = np.linalg.norm(v, axis=1, keepdims=True)
-        v = np.where(speed > self.arena.vmax, v / speed * self.arena.vmax, v)
+        v = v * np.minimum(1.0, self.arena.vmax / np.maximum(speed, 1e-9))
         v[self.landed] = 0.0
 
         # action completion
