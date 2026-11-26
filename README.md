@@ -77,13 +77,23 @@ GET  /state                                 -> {"positions": [[x, y], ...], "cur
 | Check | Result |
 |---|---|
 | Safety unit tests | 27/27 pass |
-| Acceptance test, kinematic sim, rule parser | 50 runs × 20 commands: all pass. Worst closest approach 0.427 m; median time to formation 2.3 s |
+| Acceptance test, kinematic sim, rule parser | 50 runs × 20 commands: all pass. Worst closest approach 0.428 m; median time to formation 2.7 s |
 | Scripted demo, PyBullet physics, 6 Crazyflies | 7/7 commands; closest approach 0.382 m; 0 collisions; 0 drones left the room |
-| Acceptance test, PyBullet | First run: 2/3 seeds passed; one sub-group move reached 0.248 m. Fixed with path-aware sub-group placement; **re-run pending** |
+| **Acceptance test, PyBullet physics, 6 Crazyflies** | **10 runs × 20 commands: all pass. 0 collisions, 0 drones left the room. Worst closest approach 0.454 m; median time to formation 2.5 s** |
 | Parser accuracy, rule baseline | 18/23 exact; misses letter shapes, "like geese flying south", timed waits, even/odd groups |
 | Parser accuracy, Claude | **pending** (`python eval\evaluate.py --llm`) |
 
 The collision threshold is 0.25 m; formations keep at least 0.45 m between drones.
+
+### What the acceptance test caught
+
+| Bug | Symptom | Fix |
+|---|---|---|
+| Repulsion zone wider than formation spacing | Line and triangle formations never settled | Repulsion only acts inside the formation spacing |
+| Sub-groups placed on top of drones that weren't moving | 0.248 m, "drones 3 to 5 form a triangle" | Slide the shape until its slots **and paths** clear the other drones |
+| PID integral windup (target set 0.3 s ahead of the drone) | 0.123 m, 61° tilt, 2.38 m/s on "form a V pointing left" | Track velocity, reset integrators per command, 0.8 s synchronized speed ramp → 0.500 m, 8.6°, 0.88 m/s |
+
+`python scripts\diagnose.py --seed N` replays any seed and reports the closest pair, their altitude and tilt, and their top speed, plus a plot.
 
 ## How it works
 
@@ -115,7 +125,7 @@ tests/        test_safety.py
 - [x] Voice/text → validated plan → formation control (kinematic sim)
 - [x] PyBullet physics backend with 6 Crazyflies
 - [x] HTTP command API (Vision Pro contract)
-- [ ] PyBullet acceptance test: 10 runs × 20 commands, 0 collisions
+- [x] PyBullet acceptance test: 10 runs × 20 commands, 0 collisions
 - [ ] Live LLM evaluation and voice end-to-end
 - [ ] **No-mocap mode:** one drone localizes with visual SLAM from its simulated RGB-D camera; measure drift (ATE) against ground truth
 - [ ] Control-barrier-function safety filter in place of the repulsion guard
