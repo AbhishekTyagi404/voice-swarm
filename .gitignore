@@ -5,3 +5,4 @@ __pycache__/
 results/
 .env
 eval/acceptance_results.json
+eval/diag_seed*
