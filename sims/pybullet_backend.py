@@ -1,0 +1,125 @@
+"""PyBullet physics backend using gym-pybullet-drones (Crazyflie CF2X + DSL PID controller).
+
+The 2D planner outputs planar velocities. Here each drone's DSLPIDControl tracks a short-horizon
+position target (current xy + v * lookahead) at a fixed altitude, with v as the velocity
+feed-forward. That is close to how cmdPosition streaming will work on the real Crazyflies.
+
+Install (on your PC): see README "Setup". Written against gym-pybullet-drones 2.2.0 API:
+CtrlAviary(drone_model, num_drones, initial_xyzs, pyb_freq, ctrl_freq, gui, ...),
+env.step(action) -> obs (N,20) with xyz in obs[:, 0:3],
+DSLPIDControl.computeControlFromState(control_timestep, state, target_pos, target_rpy, target_vel).
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from sims.backends import SwarmBackend
+
+
+class PyBulletBackend(SwarmBackend):
+    def __init__(self, arena, height=1.0, gui=True, ctrl_freq=48, pyb_freq=240,
+                 lookahead=0.3, seed=0, realtime=True):
+        self.arena = arena
+        self.height = height
+        self.gui = gui
+        self.ctrl_freq = ctrl_freq
+        self.pyb_freq = pyb_freq
+        self.lookahead = lookahead
+        self.rng = np.random.default_rng(seed)
+        self.realtime = realtime
+        self.dt = 1.0 / ctrl_freq
+
+    # --- setup ---------------------------------------------------------
+    def _random_start(self, n):
+        a = self.arena
+        lo = np.array([a.xmin + 0.6, a.ymin + 0.6])
+        hi = np.array([a.xmax - 0.6, a.ymax - 0.6])
+        pts = []
+        while len(pts) < n:
+            c = self.rng.uniform(lo, hi)
+            if all(np.linalg.norm(c - q) > 0.5 for q in pts):
+                pts.append(c)
+        return np.array(pts)
+
+    def setup(self, n):
+        from gym_pybullet_drones.control.DSLPIDControl import DSLPIDControl
+        from gym_pybullet_drones.envs.CtrlAviary import CtrlAviary
+        from gym_pybullet_drones.utils.enums import DroneModel, Physics
+
+        self.n = n
+        xy = self._random_start(n)
+        init = np.c_[xy, np.full(n, 0.05)]
+        self.env = CtrlAviary(drone_model=DroneModel.CF2X, num_drones=n, initial_xyzs=init,
+                              initial_rpys=np.zeros((n, 3)), physics=Physics.PYB,
+                              pyb_freq=self.pyb_freq, ctrl_freq=self.ctrl_freq,
+                              gui=self.gui, user_debug_gui=False)
+        self.ctrl = [DSLPIDControl(drone_model=DroneModel.CF2X) for _ in range(n)]
+        self.action = np.zeros((n, 4))
+        self.obs, *_ = self.env.step(self.action)
+        self.z_target = np.full(n, 0.05)
+        self.takeoff(duration=2.5)
+        return self.get_positions()
+
+    # --- helpers --------------------------------------------------------
+    def _tick(self, target_xyz, target_vel_xyz):
+        t0 = time.time()
+        for j in range(self.n):
+            self.action[j], _, _ = self.ctrl[j].computeControlFromState(
+                control_timestep=self.env.CTRL_TIMESTEP, state=self.obs[j],
+                target_pos=target_xyz[j], target_rpy=np.zeros(3), target_vel=target_vel_xyz[j])
+        self.obs, *_ = self.env.step(self.action)
+        if self.gui and self.realtime:
+            time.sleep(max(0.0, self.dt - (time.time() - t0)))
+
+    def positions3d(self):
+        return np.array(self.obs[:, 0:3])
+
+    def takeoff(self, duration=2.5, ids=None):
+        ids = range(self.n) if ids is None else ids
+        start = self.positions3d()
+        steps = int(duration * self.ctrl_freq)
+        for k in range(steps):
+            frac = (k + 1) / steps
+            for j in ids:
+                self.z_target[j] = 0.05 + frac * (self.height - 0.05)
+            tgt = np.c_[start[:, :2], self.z_target]
+            self._tick(tgt, np.zeros((self.n, 3)))
+
+    def land(self, ids):
+        for j in ids:
+            self.z_target[j] = 0.03
+
+    # --- SwarmBackend API ----------------------------------------------
+    def get_positions(self):
+        return self.positions3d()[:, :2].copy()
+
+    def send_velocities(self, v, dt):
+        p = self.positions3d()
+        tgt = np.c_[p[:, :2] + v * self.lookahead, self.z_target]
+        vel = np.c_[v, np.zeros(self.n)]
+        self._tick(tgt, vel)
+
+    def camera_rgbd(self, drone=0, w=640, h=480, fov=69.0):
+        """Forward-looking RGB-D from one drone (RealSense-like FOV). Input for the SLAM stretch goal."""
+        import pybullet as p
+        cid = self.env.getPyBulletClient()
+        pos = self.positions3d()[drone]
+        quat = self.obs[drone, 3:7]
+        R = np.array(p.getMatrixFromQuaternion(quat)).reshape(3, 3)
+        fwd, up = R @ np.array([1, 0, 0]), R @ np.array([0, 0, 1])
+        view = p.computeViewMatrix(pos + 0.03 * fwd, pos + fwd, up)
+        near, far = 0.05, 20.0
+        proj = p.computeProjectionMatrixFOV(fov, w / h, near, far)
+        _, _, rgb, depth_buf, _ = p.getCameraImage(w, h, view, proj, physicsClientId=cid)
+        rgb = np.reshape(rgb, (h, w, 4))[:, :, :3].astype(np.uint8)
+        depth_buf = np.reshape(depth_buf, (h, w))
+        depth_m = far * near / (far - (far - near) * depth_buf)  # OpenGL buffer -> metres
+        return rgb, depth_m.astype(np.float32)
+
+    def shutdown(self):
+        try:
+            self.env.close()
+        except Exception:
+            pass

@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+*.gif
+*.mp4
+results/
+.env

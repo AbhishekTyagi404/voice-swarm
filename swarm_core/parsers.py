@@ -1,0 +1,172 @@
+"""Command parsers: text -> raw plan dict (validated later by schema.validate_plan).
+
+LLMParser   : Claude with a forced tool call (structured output). Needs ANTHROPIC_API_KEY.
+RuleParser  : keyword fallback so the demo runs offline and as a baseline for evaluation.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+
+from swarm_core.schema import PLAN_TOOL, Arena
+
+SYSTEM_PROMPT = """You are the command interpreter for an indoor swarm of {n} Crazyflie nano-drones
+flying in a motion-capture room. You translate the operator's spoken command into a plan using the
+swarm_plan tool. You never output trajectories or motor commands; a separate planner handles
+assignment, spacing, speed limits and collision avoidance.
+
+Room frame (metres): x in [{xmin}, {xmax}], y in [{ymin}, {ymax}], centre {center}. +x is "forward"/"front
+of the room", +y is "left". Drone ids are 0..{nm1}.
+
+Current state:
+{state}
+
+Rules:
+- Use the smallest number of actions that does what was asked. Sequence words ("then", "after that")
+  become multiple actions in order.
+- "around the room" means an orbit centred on the room centre with a large radius.
+  "around <point>" means an orbit centred on that point.
+- Relative words: "a bit" = 0.5 m, "a lot" = 1.5 m; "bigger/spread out" = scale 1.5, "tighter" = scale 0.67.
+- Shapes you can't express with circle/line/v/grid/square/triangle (letters, stars, hearts, arrows):
+  use shape "custom" with an ordered polyline of 8-20 points in [-1,1] coordinates.
+- If the command is ambiguous in a way that matters for safety or intent, or asks for something
+  outside the vocabulary (e.g. "go outside", "fly at the person"), return a single 'clarify' action.
+- spoken_reply: one short sentence that will be read back to the operator.
+"""
+
+
+class LLMParser:
+    name = "llm"
+
+    def __init__(self, model=None, arena: Arena | None = None):
+        import anthropic  # imported lazily so the offline demo has no dependency
+        self.client = anthropic.Anthropic()
+        self.model = model or os.environ.get("SWARM_LLM_MODEL", "claude-sonnet-5-5")
+        self.arena = arena or Arena()
+
+    def parse(self, text: str, n: int, state: dict) -> dict:
+        a = self.arena
+        sys = SYSTEM_PROMPT.format(n=n, nm1=n - 1, xmin=a.xmin, xmax=a.xmax, ymin=a.ymin, ymax=a.ymax,
+                                   center=list(a.center), state=json.dumps(state))
+        msg = self.client.messages.create(
+            model=self.model,
+            max_tokens=1024,
+            system=sys,
+            tools=[PLAN_TOOL],
+            tool_choice={"type": "tool", "name": PLAN_TOOL["name"]},
+            messages=[{"role": "user", "content": text}],
+        )
+        for block in msg.content:
+            if block.type == "tool_use":
+                return block.input
+        raise RuntimeError("model did not return a tool call")
+
+
+_NUM = r"(-?\d+(?:\.\d+)?)"
+_WORDNUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+            "nine": 9, "ten": 10, "zero": 0}
+
+
+class RuleParser:
+    """Deliberately simple. It exists to (1) run with no API key, (2) be the baseline the LLM must beat."""
+    name = "rules"
+
+    def __init__(self, arena: Arena | None = None):
+        self.arena = arena or Arena()
+
+    def _drones(self, s, n):
+        s2 = s
+        for w, k in _WORDNUM.items():
+            s2 = re.sub(rf"\b{w}\b", str(k), s2)
+        m = re.search(r"drones? (\d+)\s*(?:to|through|-)\s*(\d+)", s2)
+        if m:
+            lo, hi = int(m.group(1)), int(m.group(2))
+            return [i for i in range(lo, hi + 1) if i < n]
+        m = re.search(r"drones? ((?:\d+(?:\s*,\s*|\s+and\s+|\s+))*\d+)", s2)
+        if m:
+            return [int(x) for x in re.findall(r"\d+", m.group(1)) if int(x) < n]
+        if "even" in s2:
+            return list(range(0, n, 2))
+        if "odd" in s2:
+            return list(range(1, n, 2))
+        return "all"
+
+    def _one(self, s, n):
+        d = self._drones(s, n)
+        base = {"drones": d}
+        ac = list(self.arena.center)
+        if re.search(r"\b(land|come down|touch down)\b", s):
+            return {"type": "land", **base}
+        if re.search(r"\b(take ?off|lift off|get up)\b", s):
+            return {"type": "takeoff", **base}
+        if re.search(r"\b(stop|hold|freeze|stay|hover)\b", s):
+            return {"type": "hold", **base}
+        if re.search(r"(fly|go|move)?.*(circle|loop|lap)s? around|orbit|circle the room|around the room", s):
+            direction = "cw" if re.search(r"clockwise", s) and "counter" not in s and "anti" not in s else "ccw"
+            speed = 0.5 if "fast" in s else (0.25 if "slow" in s else 0.4)
+            return {"type": "orbit", "center": ac, "direction": direction, "speed": speed,
+                    "keep_formation": "keep" in s or "formation" in s, **base}
+        shape = None
+        for pat, sh in [(r"\bv\b|vee|v[- ]?formation|v[- ]?shape|chevron|arrowhead", "v"),
+                        (r"circle|ring", "circle"), (r"\bline\b|row|single file", "line"),
+                        (r"grid|matrix|block", "grid"), (r"square|box", "square"), (r"triangle", "triangle")]:
+            if re.search(pat, s):
+                shape = sh
+                break
+        if shape:
+            a = {"type": "formation", "shape": shape, **base}
+            m = re.search(rf"(?:radius|size|width)\s*(?:of)?\s*{_NUM}", s)
+            if m:
+                a["size"] = float(m.group(1))
+            if shape == "v":
+                if "left" in s:
+                    a["heading_deg"] = 90
+                elif "right" in s:
+                    a["heading_deg"] = -90
+                elif "back" in s:
+                    a["heading_deg"] = 180
+            if re.search(r"(in the )?(center|centre|middle)", s):
+                a["center"] = ac
+            return a
+        if re.search(r"rotate|turn|spin", s):
+            m = re.search(rf"{_NUM}\s*deg", s)
+            ang = float(m.group(1)) if m else 90.0
+            if re.search(r"\bclockwise", s) and "counter" not in s and "anti" not in s:
+                ang = -ang
+            return {"type": "rotate", "angle_deg": ang, **base}
+        if re.search(r"bigger|expand|spread|wider|larger", s):
+            return {"type": "scale", "factor": 1.5, **base}
+        if re.search(r"smaller|tighter|closer|shrink|contract", s):
+            return {"type": "scale", "factor": 0.67, **base}
+        dirs = {"left": (0, 1), "right": (0, -1), "forward": (1, 0), "front": (1, 0), "back": (-1, 0),
+                "up": (0, 1), "down": (0, -1), "north": (0, 1), "south": (0, -1), "east": (1, 0), "west": (-1, 0)}
+        for w, (ux, uy) in dirs.items():
+            if re.search(rf"\b{w}\b", s):
+                m = re.search(rf"{_NUM}\s*(?:m\b|meter|metre)", s)
+                dist = float(m.group(1)) if m else (1.5 if "a lot" in s else 0.5 if "bit" in s else 1.0)
+                return {"type": "move", "dx": ux * dist, "dy": uy * dist, **base}
+        if re.search(r"center|centre|middle", s):
+            return {"type": "move", "to": ac, **base}
+        return None
+
+    def parse(self, text: str, n: int, state: dict | None = None) -> dict:
+        s = text.lower().strip()
+        parts = re.split(r",?\s*\b(?:and then|then|after that|followed by)\b\s*", s)
+        actions = [a for a in (self._one(p, n) for p in parts if p) if a]
+        if not actions:
+            return {"actions": [{"type": "clarify", "question": f"I didn't understand '{text}'."}],
+                    "spoken_reply": "Sorry, could you rephrase that?"}
+        return {"actions": actions, "spoken_reply": "OK: " + ", then ".join(a["type"] for a in actions)}
+
+
+def make_parser(prefer="auto", arena=None):
+    if prefer in ("auto", "llm") and os.environ.get("ANTHROPIC_API_KEY"):
+        try:
+            return LLMParser(arena=arena)
+        except ImportError:
+            if prefer == "llm":
+                raise
+    if prefer == "llm":
+        raise RuntimeError("ANTHROPIC_API_KEY not set")
+    return RuleParser(arena=arena)
