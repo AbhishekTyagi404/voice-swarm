@@ -1,7 +1,7 @@
 """PyBullet physics backend using gym-pybullet-drones (Crazyflie CF2X + DSL PID controller).
 
 The 2D planner outputs planar velocities. Here each drone's DSLPIDControl tracks a short-horizon
-position target (current xy + v * lookahead) at a fixed altitude, with v as the velocity
+position target (current xy + v * dt, i.e. ~no position error) at a fixed altitude, with v as the velocity
 feed-forward. That is close to how cmdPosition streaming will work on the real Crazyflies.
 
 Install (on your PC): see README "Setup". Written against gym-pybullet-drones 2.2.0 API:
@@ -20,13 +20,17 @@ from sims.backends import SwarmBackend
 
 class PyBulletBackend(SwarmBackend):
     def __init__(self, arena, height=1.0, gui=True, ctrl_freq=48, pyb_freq=240,
-                 lookahead=0.3, seed=0, realtime=True):
+                 lookahead=None, seed=0, realtime=True):
         self.arena = arena
         self.height = height
         self.gui = gui
         self.ctrl_freq = ctrl_freq
         self.pyb_freq = pyb_freq
-        self.lookahead = lookahead
+        # A target far ahead of the drone leaves a constant position error while moving; DSL PID's
+        # position integral (clip +-2 m*s, I=0.05 N/(m*s)) then winds up to ~0.1 N (~21 deg tilt) and
+        # flings the drone when a new command reverses direction (seed 4: 61 deg, 2.38 m/s, 0.123 m).
+        # Lookahead of one control step means the PID tracks velocity, the planner owns position.
+        self.lookahead = lookahead if lookahead is not None else 1.0 / ctrl_freq
         self.rng = np.random.default_rng(seed)
         self.realtime = realtime
         self.dt = 1.0 / ctrl_freq
@@ -158,6 +162,12 @@ class PyBulletBackend(SwarmBackend):
     # --- SwarmBackend API ----------------------------------------------
     def get_positions(self):
         return self.positions3d()[:, :2].copy()
+
+    def reset_integrators(self):
+        """Called on every new command so no stored integral carries into the next manoeuvre."""
+        for c in self.ctrl:
+            c.integral_pos_e = np.zeros(3)
+            c.integral_rpy_e = np.zeros(3)
 
     def send_velocities(self, v, dt):
         p = self.positions3d()

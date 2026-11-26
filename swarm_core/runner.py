@@ -89,6 +89,8 @@ class SwarmRunner:
                 "centroid": np.round(self.pos.mean(0), 2).tolist()}
 
     def submit(self, plan):
+        if hasattr(self.backend, "reset_integrators"):
+            self.backend.reset_integrators()
         self.planner.submit(plan, self.pos)
 
     def step(self, dt):

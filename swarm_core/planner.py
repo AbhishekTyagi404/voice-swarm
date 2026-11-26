@@ -29,6 +29,7 @@ class SwarmPlanner:
         self.slots = None          # (n,2) target per drone, or None = hover in place
         self.orbit = None          # dict when orbiting
         self.t_action = 0.0
+        self.ramp_s = 0.8
         self.landed = np.zeros(n, bool)
         self.label = "hover"
 
@@ -208,6 +209,9 @@ class SwarmPlanner:
         vmax_track = np.linalg.norm(v_track, axis=1).max()
         if vmax_track > self.arena.vmax:
             v_track *= self.arena.vmax / vmax_track
+        # Ramp speed in over ramp_s after each new action: one shared factor, so all drones still move
+        # proportionally along straight lines, but nobody is asked for a 0 -> 0.8 m/s step.
+        v_track *= min(1.0, (self.t_action + dt) / self.ramp_s)
         v = v_track + ff
         # pairwise repulsion (last-line collision guard)
         d = positions[:, None] - positions[None]
