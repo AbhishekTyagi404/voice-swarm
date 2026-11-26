@@ -75,6 +75,7 @@ class PyBulletBackend(SwarmBackend):
         cid = self.env.getPyBulletClient()
         try:
             p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=cid)  # hide side panels
+            p.configureDebugVisualizer(p.COV_ENABLE_SHADOWS, 0, physicsClientId=cid)  # shadows look like ghost drones
             p.resetDebugVisualizerCamera(cameraDistance=6.5, cameraYaw=0, cameraPitch=-65,
                                          cameraTargetPosition=[0, 0, 0], physicsClientId=cid)
             a = self.arena  # room outline on the floor
@@ -96,18 +97,22 @@ class PyBulletBackend(SwarmBackend):
         import pybullet as p
         cid = self.env.getPyBulletClient()
         self._vis_k += 1
-        if self._vis_k % 4:
+        if self._vis_k % 6:  # fewer debug items (PyBullet warns "User debug draw failed" when flooded)
             return
         try:
             P = self.positions3d()
             if self._prev is not None:
                 for j in range(self.n):
-                    p.addUserDebugLine(self._prev[j], P[j], self.COLORS[j % 10], 3, lifeTime=4.0,
+                    p.addUserDebugLine(self._prev[j], P[j], self.COLORS[j % 10], 3, lifeTime=3.0,
                                        physicsClientId=cid)
             self._prev = P.copy()
             kw = {"replaceItemUniqueId": self._text_id} if self._text_id >= 0 else {}
             self._text_id = p.addUserDebugText(label, [self.arena.xmin + 0.2, self.arena.ymax + 0.3, 1.8],
                                                [0, 0, 0], textSize=1.6, physicsClientId=cid, **kw)
+            if slots is None and self._slot_ids:  # orbiting: targets move, so hide stale X markers
+                for i in self._slot_ids:
+                    p.removeUserDebugItem(i, physicsClientId=cid)
+                self._slot_ids, self._last_slots = [], None
             if slots is not None and (self._last_slots is None or np.abs(slots - self._last_slots).max() > 0.05):
                 for i in self._slot_ids:
                     p.removeUserDebugItem(i, physicsClientId=cid)

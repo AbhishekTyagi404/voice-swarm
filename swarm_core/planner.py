@@ -17,12 +17,12 @@ from swarm_core.schema import Arena, Plan
 
 
 class SwarmPlanner:
-    def __init__(self, n, arena: Arena, kp=1.5, safety_radius=None, k_rep=0.6):
+    def __init__(self, n, arena: Arena, kp=1.5, safety_radius=None, k_rep=1.5):
         self.n = n
         self.arena = arena
         self.kp = kp
         # repulsion must act only *inside* the formation spacing, or it fights the formation
-        self.safety_radius = safety_radius if safety_radius is not None else 0.4 * arena.min_sep
+        self.safety_radius = safety_radius if safety_radius is not None else 0.48 * arena.min_sep  # zone 0.96*min_sep: just inside formation spacing
         self.k_rep = k_rep
         self.queue: list[dict] = []
         self.active: dict | None = None
@@ -65,7 +65,7 @@ class SwarmPlanner:
                                    a.get("points"), self.arena.min_sep)
             goals = self._fit_in_arena(shape + c)
             if "center" not in a:
-                goals = self._clear_of_others(ids, goals)
+                goals = self._clear_of_others(ids, goals, P)
             self._assign(ids, P, goals)
             self.label = f"{a['shape']} formation"
         elif t == "move":
@@ -126,28 +126,47 @@ class SwarmPlanner:
         shift = np.maximum(lo - pts.min(0), 0) - np.maximum(pts.max(0) - hi, 0)
         return pts + shift
 
-    def _clear_of_others(self, ids, goals):
-        """Sub-group formations: slide the shape away from drones not in the group until no slot overlaps."""
+    @staticmethod
+    def _seg_point_dist(A, B, O):
+        """Min distance from points O (m,2) to segments A[i]->B[i] (k,2)."""
+        AB = B - A
+        L2 = np.maximum((AB ** 2).sum(1), 1e-12)
+        t = np.clip(((O[:, None] - A[None]) * AB[None]).sum(-1) / L2[None], 0, 1)
+        proj = A[None] + t[..., None] * AB[None]
+        return np.linalg.norm(O[:, None] - proj, axis=-1).min()
+
+    def _clearance(self, P, goals, O):
+        """Clearance of a sub-group move: slots AND straight-line paths vs. the drones not moving."""
+        rows, cols = linear_sum_assignment(((P[:, None] - goals[None]) ** 2).sum(-1))
+        G = np.empty_like(goals)
+        G[rows] = goals[cols]
+        slot = np.linalg.norm(goals[:, None] - O[None], axis=-1).min()
+        return min(slot, self._seg_point_dist(P, G, O))
+
+    def _clear_of_others(self, ids, goals, P=None):
+        """Sub-group formations: slide the shape until neither its slots nor the paths to them pass
+        within min_sep of drones outside the group (CAPT only protects drones that move together)."""
         others = [k for k in range(self.n) if k not in ids and not self.landed[k]]
         if not others:
             return goals
         O = self.slots[others]
+        if P is None:
+            P = self.slots[ids]
+        need = self.arena.min_sep
         away = goals.mean(0) - O.mean(0)
         if np.linalg.norm(away) < 1e-6:
             away = np.array([1.0, 0.0])
         away /= np.linalg.norm(away)
-        best = goals
+        perp = np.array([-away[1], away[0]])
+        best, best_c = goals, self._clearance(P, goals, O)
         for step in np.arange(0, 4.01, 0.2):
-            for sgn in (1, -1):
-                cand = self._fit_in_arena(goals + sgn * step * away)
-                d = np.linalg.norm(cand[:, None] - O[None], axis=-1).min()
-                if d >= self.arena.min_sep:
+            for d in (away, -away, perp, -perp):
+                cand = self._fit_in_arena(goals + step * d)
+                c = self._clearance(P, cand, O)
+                if c >= need:
                     return cand
-            # also try the perpendicular direction
-            perp = np.array([-away[1], away[0]])
-            cand = self._fit_in_arena(goals + step * perp)
-            if np.linalg.norm(cand[:, None] - O[None], axis=-1).min() >= self.arena.min_sep:
-                return cand
+                if c > best_c:
+                    best, best_c = cand, c
         return best
 
     def _assign(self, ids, P, goals):

@@ -12,6 +12,8 @@ import os
 import sys
 import time
 
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from swarm_core.parsers import make_parser          # noqa: E402
@@ -54,8 +56,10 @@ def run_once(backend_kind, parser_kind, n, seed, verbose=False):
     runner = SwarmRunner(backend, n, arena)
     dt = getattr(backend, "dt", 1 / 50)
     worker = CommandWorker(make_parser(parser_kind, arena), n, arena, runner.state, verbose=verbose)
-    failures, times = [], []
+    failures, times, per_cmd = [], [], {}
     for text, max_s, must_converge in COMMANDS:
+        before = runner.metrics.min_dist
+        runner.metrics.min_dist = np.inf
         try:
             plan = worker.parse_now(text)
         except PlanError as e:
@@ -68,6 +72,8 @@ def run_once(backend_kind, parser_kind, n, seed, verbose=False):
             t += dt
             if must_converge and runner.converged():
                 break
+        per_cmd[text] = round(float(runner.metrics.min_dist), 3)
+        runner.metrics.min_dist = min(before, runner.metrics.min_dist)
         if must_converge:
             if runner.converged():
                 times.append(t)
@@ -77,6 +83,7 @@ def run_once(backend_kind, parser_kind, n, seed, verbose=False):
     m = runner.metrics
     return {"seed": seed, "failures": failures, "min_dist": round(float(m.min_dist), 3),
             "collision_ticks": m.collisions, "out_of_room_ticks": m.out_of_bounds,
+            "closest_commands": sorted(per_cmd.items(), key=lambda kv: kv[1])[:3],
             "median_converge_s": round(sorted(times)[len(times) // 2], 2) if times else None}
 
 
@@ -86,6 +93,7 @@ def main():
     ap.add_argument("--parser", default="rules", choices=["rules", "llm", "auto"])
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("-n", type=int, default=6)
+    ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--out", default="eval/acceptance_results.json")
     a = ap.parse_args()
     t0 = time.time()
@@ -95,6 +103,8 @@ def main():
         flag = "PASS" if not r["failures"] and r["collision_ticks"] == 0 and r["out_of_room_ticks"] == 0 else "FAIL"
         print(f"{flag} seed={r['seed']} min_dist={r['min_dist']} m collisions={r['collision_ticks']} "
               f"out={r['out_of_room_ticks']} median_converge={r['median_converge_s']} s")
+        if flag == "FAIL" or a.verbose:
+            print("     closest:", r["closest_commands"])
         for f in r["failures"]:
             print("     -", f)
     print(f"\n{'ALL PASS' if ok else 'FAILURES'}: {len(results)} runs x {len(COMMANDS)} commands "

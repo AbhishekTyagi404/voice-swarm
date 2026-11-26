@@ -1,0 +1,4 @@
+# keep LF in the repo regardless of OS (avoids whole-file diffs)
+* text=auto eol=lf
+*.gif binary
+*.png binary
