@@ -62,6 +62,19 @@ def main():
     dt = getattr(backend, "dt", 1 / 50)
     worker = CommandWorker(make_parser(args.parser, arena), args.n, arena, runner.state)
     print(f"parser: {worker.parser.name} | backend: {args.backend} | drones: {args.n}")
+    if worker.parser.name == "local":
+        # Warm-up: the first request loads the model into memory (several seconds); do it now,
+        # in the background, so the first real command is fast.
+        def _warm():
+            try:
+                worker.parser.parse("hold", args.n, runner.state())
+                print("[llm] local model loaded")
+            except Exception as e:
+                print(f"[llm] warm-up failed ({e}); is Ollama running? Falling back to rules per command.")
+        threading.Thread(target=_warm, daemon=True).start()
+    if listener:
+        print("\n>>> VOICE: press Enter on an EMPTY line, wait for 'SPEAK NOW', then talk (4 s). "
+              "Or type a command and press Enter. 'q' quits.\n")
 
     view = None
     if args.backend == "kinematic" and not args.headless:

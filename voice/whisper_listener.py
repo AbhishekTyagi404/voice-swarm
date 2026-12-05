@@ -19,7 +19,7 @@ class WhisperListener:
     def listen(self) -> str:
         import numpy as np
         import sounddevice as sd
-        print(f"[voice] listening for {self.seconds:.0f}s ...")
+        print(f"[voice] >>> SPEAK NOW ({self.seconds:.0f} s) <<<")
         audio = sd.rec(int(self.seconds * self.rate), samplerate=self.rate, channels=1, dtype="float32")
         sd.wait()
         segs, _ = self.model.transcribe(np.squeeze(audio), language="en", vad_filter=True,
