@@ -90,6 +90,8 @@ The collision threshold is 0.25 m; formations keep at least 0.45 m between drone
 
 The rule parser wins on the dev commands it was written alongside; the LLM generalizes better to new phrasings (12/14 vs 9/14 across both held-out sets) and can draw shapes the rules cannot (heart, plus sign). The prompt was tuned on dev and once on held-out v1, so **held-out v2 is the clean number**. The local parser adds a validator-feedback retry and a two-stage request for custom-shape points.
 
+Full history of every bug, with dates, root causes and fixes: [`docs/BUG_REPORT.md`](docs/BUG_REPORT.md).
+
 ### What the acceptance test caught
 
 | Bug | Symptom | Fix |
