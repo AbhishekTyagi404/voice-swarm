@@ -54,6 +54,12 @@ def main():
     args = ap.parse_args()
 
     arena = Arena()
+    # Load Whisper BEFORE PyBullet: on Windows both use the OpenMP runtime (vcomp140.dll); if PyBullet
+    # loads an older copy first, ctranslate2.dll fails with 'entry point _vcomp_barrier not found'.
+    listener = None
+    if args.voice:
+        from voice.whisper_listener import WhisperListener
+        listener = WhisperListener()
     backend = make(args.backend, arena, not args.headless, args.seed)
     runner = SwarmRunner(backend, args.n, arena)
     dt = getattr(backend, "dt", 1 / 50)
@@ -80,10 +86,6 @@ def main():
         from swarm_core.command_server import start_server
         start_server(worker, runner.state, port=args.serve)
 
-    listener = None
-    if args.voice:
-        from voice.whisper_listener import WhisperListener
-        listener = WhisperListener()
 
     def read_input():
         while True:
