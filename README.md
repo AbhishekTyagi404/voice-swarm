@@ -131,7 +131,8 @@ tests/        test_safety.py
 - [x] PyBullet physics backend with 6 Crazyflies
 - [x] HTTP command API (Vision Pro contract)
 - [x] PyBullet acceptance test: 10 runs × 20 commands, 0 collisions
-- [ ] Live LLM evaluation and voice end-to-end
+- [x] Local LLM evaluation (rules vs qwen2.5:7b, clean held-out set)
+- [x] Voice end-to-end on a laptop mic: Whisper (separate process) → local LLM → PyBullet, ~2–4 s per command
 - [ ] **No-mocap mode:** one drone localizes with visual SLAM from its simulated RGB-D camera; measure drift (ATE) against ground truth
 - [ ] Control-barrier-function safety filter in place of the repulsion guard
 - [ ] Crazyswarm2 simulation, then real Crazyflies with motion capture

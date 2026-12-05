@@ -67,3 +67,16 @@ def test_trailing_hold_without_duration_is_dropped():
     assert any("no-op" in w for w in p.warnings)
     # a lone hold ("stop") is kept
     assert validate_plan({"actions": [{"type": "hold"}]}, 6, A).actions[0]["type"] == "hold"
+
+
+def test_formation_after_land_takes_off():
+    pl = SwarmPlanner(6, A)
+    pos = np.c_[np.linspace(-1, 1, 6), np.zeros(6)]
+    pl.submit(validate_plan({"actions": [{"type": "land"}]}, 6, A), pos)
+    pl.step(pos, 0.02)
+    assert pl.landed.all()
+    pl.submit(validate_plan({"actions": [{"type": "formation", "shape": "circle"}]}, 6, A), pos)
+    assert not pl.landed.any()
+    for _ in range(1500):
+        pos = pos + pl.step(pos, 0.02) * 0.02
+    assert np.abs(pos - pl.slots).max() < 0.05

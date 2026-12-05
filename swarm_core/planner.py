@@ -56,6 +56,10 @@ class SwarmPlanner:
         self.t_action = 0.0
         ids = self._ids(a)
         t = a["type"]
+        # A movement command for drones that are on the ground implies taking off first
+        # ("land" ... "form a circle" used to leave them sitting on the floor).
+        if t in ("formation", "move", "rotate", "scale", "orbit") and self.landed[ids].any():
+            self.landed[ids] = False
         P = positions[ids]
         cur_c = self.slots[ids].mean(axis=0)
         if t == "formation":
