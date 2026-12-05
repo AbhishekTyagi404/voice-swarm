@@ -12,7 +12,11 @@ class WhisperListener:
     def __init__(self, model_size="base.en", seconds=4.0, rate=16000):
         from faster_whisper import WhisperModel
         import sounddevice  # noqa: F401  (fail early if missing)
-        self.model = WhisperModel(model_size, compute_type="int8")
+        import os
+        # CPU by default: device="auto" picks CUDA whenever an NVIDIA driver exists, then fails if the CUDA
+        # libraries (cublas64_12.dll) are missing. base.en on CPU transcribes 4 s of audio in ~1 s.
+        device = os.environ.get("SWARM_WHISPER_DEVICE", "cpu")
+        self.model = WhisperModel(model_size, device=device, compute_type="int8" if device == "cpu" else "float16")
         self.seconds = seconds
         self.rate = rate
 
