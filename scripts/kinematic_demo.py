@@ -102,7 +102,7 @@ def _render(frames, captions, arena, out, fps, pname):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--parser", default="rules", choices=["auto", "llm", "rules"])
+    ap.add_argument("--parser", default="rules", choices=["auto", "llm", "local", "rules"])
     ap.add_argument("-n", type=int, default=6)
     ap.add_argument("--out", default="docs/demo_2d.gif")
     ap.add_argument("--noise", type=float, default=0.0)

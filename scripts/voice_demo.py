@@ -44,7 +44,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-n", type=int, default=6)
     ap.add_argument("--backend", default="pybullet", choices=["pybullet", "kinematic"])
-    ap.add_argument("--parser", default="auto", choices=["auto", "llm", "rules"])
+    ap.add_argument("--parser", default="auto", choices=["auto", "llm", "local", "rules"])
     ap.add_argument("--voice", action="store_true")
     ap.add_argument("--script", action="store_true")
     ap.add_argument("--headless", action="store_true")

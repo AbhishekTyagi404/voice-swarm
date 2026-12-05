@@ -90,7 +90,7 @@ def run_once(backend_kind, parser_kind, n, seed, verbose=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backend", default="kinematic", choices=["kinematic", "pybullet"])
-    ap.add_argument("--parser", default="rules", choices=["rules", "llm", "auto"])
+    ap.add_argument("--parser", default="rules", choices=["rules", "llm", "local", "auto"])
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("-n", type=int, default=6)
     ap.add_argument("--verbose", action="store_true")

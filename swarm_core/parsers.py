@@ -1,6 +1,8 @@
 """Command parsers: text -> raw plan dict (validated later by schema.validate_plan).
 
 LLMParser   : Claude with a forced tool call (structured output). Needs ANTHROPIC_API_KEY.
+LocalParser : open-source LLM on this machine via Ollama, constrained to the same JSON schema.
+              Free, offline, no API key (install Ollama, then `ollama pull qwen2.5:7b`).
 RuleParser  : keyword fallback so the demo runs offline and as a baseline for evaluation.
 """
 from __future__ import annotations
@@ -66,6 +68,56 @@ class LLMParser:
 _NUM = r"(-?\d+(?:\.\d+)?)"
 _WORDNUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
             "nine": 9, "ten": 10, "zero": 0}
+
+
+# Worked examples help small local models far more than they help Claude.
+FEW_SHOT = [
+    ("form a circle then land",
+     {"actions": [{"type": "formation", "shape": "circle", "drones": "all"}, {"type": "land", "drones": "all"}],
+      "spoken_reply": "Forming a circle, then landing."}),
+    ("drones 0 and 1 fly a slow lap around the room, clockwise",
+     {"actions": [{"type": "orbit", "drones": [0, 1], "center": [0, 0], "direction": "cw", "speed": 0.25}],
+      "spoken_reply": "Drones 0 and 1 orbiting the room clockwise."}),
+    ("make the letter L, hold it for 3 seconds",
+     {"actions": [{"type": "formation", "shape": "custom", "drones": "all",
+                   "points": [[-0.6, 1], [-0.6, 0.33], [-0.6, -0.33], [-0.6, -1], [0, -1], [0.6, -1]]},
+                  {"type": "hold", "drones": "all", "duration_s": 3}],
+      "spoken_reply": "Making an L and holding it for 3 seconds."}),
+    ("fly out the window",
+     {"actions": [{"type": "clarify", "question": "I can only fly inside the room. Where in the room should they go?"}],
+      "spoken_reply": "I can only fly inside the room."}),
+]
+
+
+class LocalParser:
+    """Open-source LLM served by Ollama on localhost; output constrained to PLAN_TOOL's JSON schema."""
+    name = "local"
+
+    def __init__(self, model=None, arena: Arena | None = None, host=None, timeout=120):
+        self.model = model or os.environ.get("SWARM_LOCAL_MODEL", "qwen2.5:7b")
+        self.host = (host or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")).rstrip("/")
+        self.arena = arena or Arena()
+        self.timeout = timeout
+
+    def _post(self, path, body):
+        import urllib.request
+        req = urllib.request.Request(self.host + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return json.loads(r.read())
+
+    def parse(self, text: str, n: int, state: dict) -> dict:
+        a = self.arena
+        sys = SYSTEM_PROMPT.format(n=n, nm1=n - 1, xmin=a.xmin, xmax=a.xmax, ymin=a.ymin, ymax=a.ymax,
+                                   center=list(a.center), state=json.dumps(state))
+        sys += "\nReply with ONLY a JSON object with keys 'actions' and 'spoken_reply', matching the schema."
+        msgs = [{"role": "system", "content": sys}]
+        for q, ans in FEW_SHOT:
+            msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": json.dumps(ans)}]
+        msgs.append({"role": "user", "content": text})
+        out = self._post("/api/chat", {"model": self.model, "messages": msgs, "stream": False,
+                                       "format": PLAN_TOOL["input_schema"], "options": {"temperature": 0}})
+        return json.loads(out["message"]["content"])
 
 
 class RuleParser:
@@ -161,6 +213,8 @@ class RuleParser:
 
 
 def make_parser(prefer="auto", arena=None):
+    if prefer == "local":
+        return LocalParser(arena=arena)
     if prefer in ("auto", "llm") and os.environ.get("ANTHROPIC_API_KEY"):
         try:
             return LLMParser(arena=arena)

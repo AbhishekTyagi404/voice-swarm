@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import argparse
 import time
 
-from swarm_core.parsers import LLMParser, RuleParser
+from swarm_core.parsers import LLMParser, LocalParser, RuleParser
 from swarm_core.schema import Arena, PlanError, validate_plan
 
 CASES = [
@@ -78,8 +78,12 @@ def score(parser, n=6, arena=None):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--llm", action="store_true")
+    ap.add_argument("--llm", action="store_true", help="also score Claude (needs ANTHROPIC_API_KEY)")
+    ap.add_argument("--local", action="store_true", help="also score a local Ollama model (no API key)")
+    ap.add_argument("--model", default=None, help="Ollama model for --local, e.g. qwen2.5:7b")
     a = ap.parse_args()
     score(RuleParser())
     if a.llm:
         score(LLMParser())
+    if a.local:
+        score(LocalParser(model=a.model))

@@ -72,7 +72,7 @@ class CommandWorker:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-n", type=int, default=6)
-    ap.add_argument("--parser", default="auto", choices=["auto", "llm", "rules"])
+    ap.add_argument("--parser", default="auto", choices=["auto", "llm", "local", "rules"])
     ap.add_argument("--backend", default="sim", choices=["sim", "crazyswarm"])
     ap.add_argument("--noise", type=float, default=0.0)
     ap.add_argument("--voice", action="store_true")
