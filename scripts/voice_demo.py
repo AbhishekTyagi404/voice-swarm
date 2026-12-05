@@ -54,12 +54,9 @@ def main():
     args = ap.parse_args()
 
     arena = Arena()
-    # Load Whisper BEFORE PyBullet: on Windows both use the OpenMP runtime (vcomp140.dll); if PyBullet
-    # loads an older copy first, ctranslate2.dll fails with 'entry point _vcomp_barrier not found'.
-    listener = None
-    if args.voice:
-        from voice.whisper_listener import WhisperListener
-        listener = WhisperListener()
+    # Whisper runs in a child process: its OpenMP runtime clashes with PyBullet/NumPy's on Windows
+    # (_vcomp_barrier not found, or OMP Error #15). Separate processes never share DLLs.
+    listener = SubprocessListener() if args.voice else None
     backend = make(args.backend, arena, not args.headless, args.seed)
     runner = SwarmRunner(backend, args.n, arena)
     dt = getattr(backend, "dt", 1 / 50)
@@ -115,6 +112,43 @@ def main():
     finally:
         _report(runner)
         backend.shutdown()
+        if listener:
+            listener.close()
+
+
+class SubprocessListener:
+    """Talks to voice/listen_worker.py over stdin/stdout (one JSON line per message)."""
+
+    def __init__(self, fake=False):
+        import json
+        import subprocess
+        self._json = json
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cmd = [sys.executable, "-u", os.path.join(here, "voice", "listen_worker.py")] + (["--fake"] if fake else [])
+        print("[voice] starting speech recognizer (first run downloads ~150 MB) ...")
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=here)
+        msg = self._read()
+        if not msg.get("ready"):
+            raise RuntimeError(f"speech recognizer failed to start: {msg}")
+        print("[voice] ready")
+
+    def _read(self):
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError("speech recognizer exited; see the error above")
+        return self._json.loads(line)
+
+    def listen(self):
+        self.proc.stdin.write("listen\n")
+        self.proc.stdin.flush()
+        return self._read().get("text", "")
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.terminate()
+        except Exception:
+            pass
 
 
 def _report(runner):
