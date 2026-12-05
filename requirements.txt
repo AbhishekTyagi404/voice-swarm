@@ -7,3 +7,4 @@ anthropic>=0.40
 faster-whisper>=1.0
 sounddevice>=0.4
 # gym-pybullet-drones: install from source, see README
+opencv-python>=4.8            # perception/slam (no-mocap mode)
