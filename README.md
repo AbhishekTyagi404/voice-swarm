@@ -63,7 +63,7 @@ Linux works the same way: use `/` paths, and `sudo apt install build-essential p
 | `python scripts\acceptance_test.py --backend pybullet --runs 10` | Stress test: 20 commands × N random starts |
 | `python eval\evaluate.py --llm` | Parser accuracy: rule baseline vs LLM on 23 commands |
 
-Without `ANTHROPIC_API_KEY` everything runs offline with the rule parser. To pick a different Claude model, set `SWARM_LLM_MODEL`.
+Without `ANTHROPIC_API_KEY` everything runs offline with the rule parser. For a free local LLM: install [Ollama](https://ollama.com/download), run `ollama pull qwen2.5:7b`, then use `--parser local`. To pick a different Claude model, set `SWARM_LLM_MODEL`.
 
 ### HTTP API
 
@@ -80,10 +80,15 @@ GET  /state                                 -> {"positions": [[x, y], ...], "cur
 | Acceptance test, kinematic sim, rule parser | 50 runs × 20 commands: all pass. Worst closest approach 0.428 m; median time to formation 2.7 s |
 | Scripted demo, PyBullet physics, 6 Crazyflies | 7/7 commands; closest approach 0.382 m; 0 collisions; 0 drones left the room |
 | **Acceptance test, PyBullet physics, 6 Crazyflies** | **10 runs × 20 commands: all pass. 0 collisions, 0 drones left the room. Worst closest approach 0.454 m; median time to formation 2.5 s** |
-| Parser accuracy, rule baseline | 18/23 exact; misses letter shapes, "like geese flying south", timed waits, even/odd groups |
-| Parser accuracy, Claude | **pending** (`python eval\evaluate.py --llm`) |
+| Parser accuracy, rule baseline | dev 18/23 · held-out v1 5/8 · **held-out v2 (clean) 4/6** · ~0 ms |
+| Parser accuracy, local LLM (qwen2.5:7b via Ollama, no API key) | dev 16/23 · held-out v1 7/8 · **held-out v2 (clean) 5/6** · ~1.7–1.9 s median on a laptop CPU · invalid plans caught by the validator, none reached the drones |
+| Parser accuracy, Claude | not run (needs an API key); `python eval\\evaluate.py --llm` |
 
 The collision threshold is 0.25 m; formations keep at least 0.45 m between drones.
+
+### Rules vs. local LLM
+
+The rule parser wins on the dev commands it was written alongside; the LLM generalizes better to new phrasings (12/14 vs 9/14 across both held-out sets) and can draw shapes the rules cannot (heart, plus sign). The prompt was tuned on dev and once on held-out v1, so **held-out v2 is the clean number**. The local parser adds a validator-feedback retry and a two-stage request for custom-shape points.
 
 ### What the acceptance test caught
 
