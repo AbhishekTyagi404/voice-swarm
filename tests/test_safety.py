@@ -47,3 +47,23 @@ def test_formation_converges_inside_room():
         pos = pos + pl.step(pos, 0.02) * 0.02
     assert np.abs(pos - pl.slots).max() < 0.05
     assert (pos > A.xmin).all() and (pos < A.xmax).all()
+
+
+def test_orbit_then_land_gets_a_duration():
+    """Without a duration the orbit never ends and the queued land would never run."""
+    p = validate_plan({"actions": [{"type": "orbit", "speed": 0.4}, {"type": "land"}]}, 6, A)
+    assert p.actions[0]["duration_s"] > 0 and p.actions[1]["type"] == "land"
+    pl = SwarmPlanner(6, A)
+    pos = np.c_[np.linspace(-1, 1, 6), np.zeros(6)]
+    pl.submit(p, pos)
+    for _ in range(int((p.actions[0]["duration_s"] + 5) / 0.02)):
+        pos = pos + pl.step(pos, 0.02) * 0.02
+    assert pl.landed.all()
+
+
+def test_trailing_hold_without_duration_is_dropped():
+    p = validate_plan({"actions": [{"type": "formation", "shape": "circle"}, {"type": "hold"}]}, 6, A)
+    assert [a["type"] for a in p.actions] == ["formation"]
+    assert any("no-op" in w for w in p.warnings)
+    # a lone hold ("stop") is kept
+    assert validate_plan({"actions": [{"type": "hold"}]}, 6, A).actions[0]["type"] == "hold"

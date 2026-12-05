@@ -19,8 +19,8 @@ import time
 from swarm_core.parsers import LLMParser, LocalParser, RuleParser
 from swarm_core.schema import Arena, PlanError, validate_plan
 
-# HELD-OUT: written on Dec 5 after tuning the prompt on CASES, before any model saw them.
-# Report these separately; never tune the prompt on them.
+# HELD-OUT v1: written Dec 5 before any model saw them. Its results were then inspected while fixing
+# the local parser, so it is no longer clean; kept for comparison.
 HELDOUT = [
     ("assemble into a ring formation", [("formation", "circle")]),
     ("everyone make an arrowhead pointing at the window to the east", [("formation", "v")]),
@@ -30,6 +30,16 @@ HELDOUT = [
     ("circle around the middle of the room counterclockwise", [("orbit", None)]),
     ("drones 4 and 5 go land", [("land", None)]),
     ("fly into the hallway", [("clarify", None)]),
+]
+
+# HELD-OUT v2: written Dec 5 after round 2, before any run on them. Never tune on these.
+HELDOUT_V2 = [
+    ("form a big circle in the center of the room", [("formation", "circle")]),
+    ("make a plus sign", [("formation", "custom")]),
+    ("all drones go back to the middle", [("move", None)]),
+    ("tighten up the formation a little", [("scale", None)]),
+    ("drones 1 and 2 orbit the room slowly then land", [("orbit", None), ("land", None)]),
+    ("fly to the roof of the building", [("clarify", None)]),
 ]
 
 CASES = [
@@ -83,7 +93,8 @@ def score(parser, n=6, arena=None, cases=None, label="dev"):
         hit = got == expected
         ok += hit
         rows.append((hit, text, got))
-    extra = f", self-corrections {parser.retries}" if hasattr(parser, "retries") else ""
+    extra = (f", self-corrections {parser.retries}, shape-point requests {parser.point_requests}"
+             if hasattr(parser, "retries") else "")
     print(f"\n== {parser.name} [{label}]: {ok}/{len(cases)} exact ({100 * ok / len(cases):.0f}%), "
           f"{rejected} rejected by validator, median latency {sorted(lat)[len(lat) // 2] * 1000:.0f} ms{extra}")
     for hit, text, got in rows:
@@ -104,6 +115,7 @@ if __name__ == "__main__":
         parsers.append(LocalParser(model=a.model))
     for p in parsers:
         score(p, label="dev")
-        if hasattr(p, "retries"):
-            p.retries = 0
-        score(p, cases=HELDOUT, label="held-out")
+        for cases, label in ((HELDOUT, "held-out v1 (seen)"), (HELDOUT_V2, "held-out v2 (clean)")):
+            if hasattr(p, "retries"):
+                p.retries = p.point_requests = 0
+            score(p, cases=cases, label=label)

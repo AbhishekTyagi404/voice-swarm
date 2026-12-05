@@ -185,4 +185,21 @@ def validate_plan(raw: dict, n_drones: int, arena: Arena) -> Plan:
             if k in a and a[k] is not None:
                 a[k] = max(0.0, _num(a[k], k))
         out.append(a)
+    # An open-ended orbit/hold never finishes, so anything queued after it would never run
+    # ("orbit the room, then land"). Give it a default: one full lap, or 2 s of hold.
+    import math as _m
+    for k, a in enumerate(out[:-1]):
+        if a["type"] in ("orbit", "hold") and a.get("duration_s") is None:
+            if a["type"] == "orbit":
+                r = a.get("radius", arena.max_radius * 0.8)
+                a["duration_s"] = round(2 * _m.pi * r / a["speed"], 1)
+                warnings.append(f"orbit before other actions had no duration; set to one lap ({a['duration_s']} s)")
+            elif k > 0 or len(out) > 1:
+                a["duration_s"] = 2.0
+                warnings.append("hold before other actions had no duration; set to 2 s")
+    # Canonicalise: a trailing 'hold' with no duration after other actions is a no-op (the drones already
+    # hover at their last targets), so drop it. Flight behaviour is identical; it is logged, not hidden.
+    while len(out) > 1 and out[-1]["type"] == "hold" and out[-1].get("duration_s") is None:
+        out.pop()
+        warnings.append("dropped trailing hold without duration (no-op)")
     return Plan(actions=out, spoken_reply=str(raw.get("spoken_reply", "")), warnings=warnings)

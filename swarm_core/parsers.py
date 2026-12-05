@@ -85,11 +85,14 @@ FEW_SHOT = [
     ("drones 0 and 1 fly a slow lap around the room, clockwise",
      {"actions": [{"type": "orbit", "drones": [0, 1], "center": [0, 0], "direction": "cw", "speed": 0.25}],
       "spoken_reply": "Drones 0 and 1 orbiting the room clockwise."}),
-    ("make the letter L, hold it for 3 seconds",
+    ("make the letter L",
      {"actions": [{"type": "formation", "shape": "custom", "drones": "all",
-                   "points": [[-0.6, 1], [-0.6, 0.33], [-0.6, -0.33], [-0.6, -1], [0, -1], [0.6, -1]]},
-                  {"type": "hold", "drones": "all", "duration_s": 3}],
-      "spoken_reply": "Making an L and holding it for 3 seconds."}),
+                   "points": [[-0.6, 1], [-0.6, 0.6], [-0.6, 0.2], [-0.6, -0.2], [-0.6, -0.6], [-0.6, -1],
+                              [-0.2, -1], [0.2, -1], [0.6, -1]]}],
+      "spoken_reply": "Making the letter L."}),
+    ("hover in place for 4 seconds, then take off again",
+     {"actions": [{"type": "hold", "drones": "all", "duration_s": 4}, {"type": "takeoff", "drones": "all"}],
+      "spoken_reply": "Holding for 4 seconds, then taking off."}),
     ("fly out the window",
      {"actions": [{"type": "clarify", "question": "I can only fly inside the room. Where in the room should they go?"}],
       "spoken_reply": "I can only fly inside the room."}),
@@ -105,7 +108,8 @@ class LocalParser:
         self.host = (host or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")).rstrip("/")
         self.arena = arena or Arena()
         self.timeout = timeout
-        self.retries = 0  # how often self-correction was needed (reported by eval)
+        self.retries = 0         # how often self-correction was needed (reported by eval)
+        self.point_requests = 0  # how often the two-stage shape request was needed
 
     def _post(self, path, body):
         import urllib.request
@@ -124,6 +128,7 @@ class LocalParser:
             msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": json.dumps(ans)}]
         msgs.append({"role": "user", "content": text})
         raw = self._chat(msgs)
+        self._fill_custom_points(raw, text)
         # Self-correction: if the validator rejects the plan, show the model the error once.
         from swarm_core.schema import PlanError, validate_plan
         try:
@@ -134,7 +139,29 @@ class LocalParser:
                      {"role": "user", "content": f"That plan was rejected by the validator: {e}. "
                                                   f"Return a corrected plan for the same command."}]
             raw = self._chat(msgs)
+            self._fill_custom_points(raw, text)
         return raw
+
+    POINTS_SCHEMA = {"type": "object", "required": ["points"], "properties": {"points": {
+        "type": "array", "minItems": 8, "maxItems": 20,
+        "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}}}
+
+    def _fill_custom_points(self, raw, text):
+        """Two-stage shapes: a custom formation without points gets a second, points-only request."""
+        for act in raw.get("actions", []) if isinstance(raw, dict) else []:
+            if isinstance(act, dict) and act.get("shape") == "custom" and not act.get("points"):
+                self.point_requests += 1
+                out = self._post("/api/chat", {"model": self.model, "stream": False,
+                                               "format": self.POINTS_SCHEMA, "options": {"temperature": 0},
+                                               "messages": [
+                    {"role": "system", "content": "You trace shapes for a drone formation. Return 8-20 [x, y] "
+                                                  "points in [-1, 1] (x right, y up), in drawing order, evenly "
+                                                  "spaced along the outline of the shape."},
+                    {"role": "user", "content": "the letter L"},
+                    {"role": "assistant", "content": json.dumps({"points": [[-0.6, 1], [-0.6, 0.6], [-0.6, 0.2],
+                        [-0.6, -0.2], [-0.6, -0.6], [-0.6, -1], [-0.2, -1], [0.2, -1], [0.6, -1]]})},
+                    {"role": "user", "content": f"The shape described in this command: {text}"}]})
+                act["points"] = json.loads(out["message"]["content"])["points"]
 
     def _chat(self, msgs):
         out = self._post("/api/chat", {"model": self.model, "messages": msgs, "stream": False,
