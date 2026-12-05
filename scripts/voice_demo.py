@@ -137,13 +137,30 @@ class SubprocessListener:
         import subprocess
         self._json = json
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        cmd = [sys.executable, "-u", os.path.join(here, "voice", "listen_worker.py")] + (["--fake"] if fake else [])
+        py = self._voice_python()
+        cmd = [py, "-u", os.path.join(here, "voice", "listen_worker.py")] + (["--fake"] if fake else [])
+        if py != sys.executable:
+            print(f"[voice] using separate Python for speech: {py}")
         print("[voice] starting speech recognizer (first run downloads ~150 MB) ...")
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=here)
         msg = self._read()
         if not msg.get("ready"):
             raise RuntimeError(f"speech recognizer failed to start: {msg}")
         print("[voice] ready")
+
+    @staticmethod
+    def _voice_python():
+        """Interpreter for the speech process. Whisper (Intel OpenMP) and conda-forge NumPy (LLVM OpenMP)
+        crash together ('OMP: Error #15'), so speech gets its own env: $SWARM_VOICE_PYTHON, else a
+        sibling conda env named 'voice', else this interpreter."""
+        p = os.environ.get("SWARM_VOICE_PYTHON")
+        if p and os.path.exists(p):
+            return p
+        envs = os.path.dirname(sys.prefix)  # .../anaconda3/envs
+        for cand in (os.path.join(envs, "voice", "python.exe"), os.path.join(envs, "voice", "bin", "python")):
+            if os.path.exists(cand):
+                return cand
+        return sys.executable
 
     def _read(self):
         line = self.proc.stdout.readline()
