@@ -2,7 +2,7 @@
 
 Goal: one drone stops using ground-truth position and instead localizes with RGB-D visual odometry from its own camera, while the formation still holds. Show its drift against ground truth.
 
-## What is here (branch `slam-prototype`, Dec 5)
+## What is here
 
 `perception/slam/` is a keyframe-based RGB-D visual odometry front end written from scratch in Python with OpenCV and NumPy (about 400 lines). It follows the standard feature-based pipeline used by systems such as ORB-SLAM2: ORB features, Hamming matching, PnP RANSAC on depth, pose chaining.
 
@@ -22,14 +22,41 @@ Design choices: keyframes only when tracking weakens (bounded memory), binary OR
 | Synthetic drone, 6 DoF | 6.8 m | **0.037 m** | 1.5° | 0 | 27 of 300 |
 | Synthetic planar | 6.0 m | **0.022 m** | 1.2° | 0 | 23 of 300 |
 
-About 50 frames per second on one CPU core. This is odometry only: no loop closure or bundle adjustment yet, so drift still grows on long flights. Real-camera data (TUM fr1/desk) has not been run yet.
+About 50 frames per second on one CPU core. This is odometry only: no loop closure or bundle adjustment yet, so drift still grows on long flights.
 
 ![VO vs ground truth](../docs/img/slam_vo_synth_drone.png)
 
-```bash
-python scripts/slam_vo_eval.py data/synth_drone --plot vo.png --out est.txt   # any TUM-format folder
-python -m pytest -q tests/test_slam_vo.py                                      # no dataset needed
+The synthetic sequences are generated inside the tests; no dataset files are stored in the repo.
+
+## Install and run
+
+```powershell
+# Anaconda Prompt, from the voice-swarm folder
+conda activate drones
+pip install "opencv-python>=4.8"                       # also listed in requirements.txt
+
+python -m pytest -q -rs tests\test_slam_vo.py          # no dataset needed; must say "passed", not "skipped"
 ```
+
+The SLAM tests skip (instead of failing) when OpenCV is missing, so check that they report `passed`.
+
+To score the VO on real camera data, download a TUM RGB-D sequence such as [fr1/desk](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download) (the `.tgz`, unpacked), then:
+
+```powershell
+python scripts\slam_vo_eval.py rgbd_dataset_freiburg1_desk --tum-fr1 --plot vo.png --out est.txt
+```
+
+It prints ATE and RPE against the dataset's ground truth, writes the estimated trajectory in TUM format (`--out`), and saves a top-down plot (`--plot`). `--max-frames N` limits the run for a quick check. Any folder in TUM format works.
+
+## Status
+
+| Check | Result |
+|---|---|
+| `tests/test_slam_vo.py` (Windows, Dec 5) | 2/2 pass |
+| Full test suite with the SLAM code added | 32/32 pass |
+| Scripted PyBullet demo after adding the SLAM code | 0 collisions, closest approach 0.446 m |
+| Synthetic sequences | ATE 0.037 m (6 DoF) and 0.022 m (planar), table above |
+| **Not tested yet** | `pybullet_source.py` (VO fed from the PyBullet drone camera), and ATE on any real dataset (TUM fr1/desk) |
 
 ## Next steps
 
