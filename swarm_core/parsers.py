@@ -29,9 +29,16 @@ Rules:
   become multiple actions in order.
 - "around the room" means an orbit centred on the room centre with a large radius.
   "around <point>" means an orbit centred on that point.
-- Relative words: "a bit" = 0.5 m, "a lot" = 1.5 m; "bigger/spread out" = scale 1.5, "tighter" = scale 0.67.
+- Relative words: "a bit" = 0.5 m, "a lot" = 1.5 m; "bigger/spread out/expand" = a 'scale' action with
+  factor 1.5, "tighter/closer/huddle" = 'scale' with factor 0.67. These never create a new formation.
+- Shape words: ring = circle; row/single file = line; chevron/arrowhead/flock of birds/geese = v;
+  box = square. heading_deg is the direction the shape points: east/forward/+x = 0, north/left/+y = 90,
+  west/back = 180, south/right = -90.
 - Shapes you can't express with circle/line/v/grid/square/triangle (letters, stars, hearts, arrows):
-  use shape "custom" with an ordered polyline of 8-20 points in [-1,1] coordinates.
+  use shape "custom" and you MUST include "points": an ordered polyline of 8-20 [x, y] pairs in [-1, 1]
+  that traces the shape. A custom formation without points is invalid.
+- "wait/pause N seconds" = a 'hold' action with duration_s N. Never add 'hold' (or any action) the
+  operator did not ask for: "form a circle" is exactly one formation action.
 - If the command is ambiguous in a way that matters for safety or intent, or asks for something
   outside the vocabulary (e.g. "go outside", "fly at the person"), return a single 'clarify' action.
 - spoken_reply: one short sentence that will be read back to the operator.
@@ -98,6 +105,7 @@ class LocalParser:
         self.host = (host or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")).rstrip("/")
         self.arena = arena or Arena()
         self.timeout = timeout
+        self.retries = 0  # how often self-correction was needed (reported by eval)
 
     def _post(self, path, body):
         import urllib.request
@@ -115,6 +123,20 @@ class LocalParser:
         for q, ans in FEW_SHOT:
             msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": json.dumps(ans)}]
         msgs.append({"role": "user", "content": text})
+        raw = self._chat(msgs)
+        # Self-correction: if the validator rejects the plan, show the model the error once.
+        from swarm_core.schema import PlanError, validate_plan
+        try:
+            validate_plan(raw, n, a)
+        except PlanError as e:
+            self.retries += 1
+            msgs += [{"role": "assistant", "content": json.dumps(raw)},
+                     {"role": "user", "content": f"That plan was rejected by the validator: {e}. "
+                                                  f"Return a corrected plan for the same command."}]
+            raw = self._chat(msgs)
+        return raw
+
+    def _chat(self, msgs):
         out = self._post("/api/chat", {"model": self.model, "messages": msgs, "stream": False,
                                        "format": PLAN_TOOL["input_schema"], "options": {"temperature": 0}})
         return json.loads(out["message"]["content"])

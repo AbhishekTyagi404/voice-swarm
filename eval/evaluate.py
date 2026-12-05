@@ -19,6 +19,19 @@ import time
 from swarm_core.parsers import LLMParser, LocalParser, RuleParser
 from swarm_core.schema import Arena, PlanError, validate_plan
 
+# HELD-OUT: written on Dec 5 after tuning the prompt on CASES, before any model saw them.
+# Report these separately; never tune the prompt on them.
+HELDOUT = [
+    ("assemble into a ring formation", [("formation", "circle")]),
+    ("everyone make an arrowhead pointing at the window to the east", [("formation", "v")]),
+    ("draw a star in the air", [("formation", "custom")]),
+    ("pause for two seconds and then form a square", [("hold", None), ("formation", "square")]),
+    ("make the whole group twice as wide", [("scale", None)]),
+    ("circle around the middle of the room counterclockwise", [("orbit", None)]),
+    ("drones 4 and 5 go land", [("land", None)]),
+    ("fly into the hallway", [("clarify", None)]),
+]
+
 CASES = [
     ("form a circle", [("formation", "circle")]),
     ("create a V formation", [("formation", "v")]),
@@ -52,12 +65,13 @@ def key(a):
     return (a["type"], a.get("shape") if a["type"] == "formation" else None)
 
 
-def score(parser, n=6, arena=None):
+def score(parser, n=6, arena=None, cases=None, label="dev"):
     arena = arena or Arena()
+    cases = CASES if cases is None else cases
     ok = rejected = 0
     lat = []
     rows = []
-    for text, expected in CASES:
+    for text, expected in cases:
         t0 = time.time()
         try:
             plan = validate_plan(parser.parse(text, n, {"current_behavior": "hover"}), n, arena)
@@ -69,11 +83,12 @@ def score(parser, n=6, arena=None):
         hit = got == expected
         ok += hit
         rows.append((hit, text, got))
-    print(f"\n== {parser.name}: {ok}/{len(CASES)} exact ({100 * ok / len(CASES):.0f}%), "
-          f"{rejected} rejected by validator, median latency {sorted(lat)[len(lat) // 2] * 1000:.0f} ms")
+    extra = f", self-corrections {parser.retries}" if hasattr(parser, "retries") else ""
+    print(f"\n== {parser.name} [{label}]: {ok}/{len(cases)} exact ({100 * ok / len(cases):.0f}%), "
+          f"{rejected} rejected by validator, median latency {sorted(lat)[len(lat) // 2] * 1000:.0f} ms{extra}")
     for hit, text, got in rows:
         print(f"  {'OK ' if hit else 'XX '} {text:60s} -> {got}")
-    return ok / len(CASES)
+    return ok / len(cases)
 
 
 if __name__ == "__main__":
@@ -82,8 +97,13 @@ if __name__ == "__main__":
     ap.add_argument("--local", action="store_true", help="also score a local Ollama model (no API key)")
     ap.add_argument("--model", default=None, help="Ollama model for --local, e.g. qwen2.5:7b")
     a = ap.parse_args()
-    score(RuleParser())
+    parsers = [RuleParser()]
     if a.llm:
-        score(LLMParser())
+        parsers.append(LLMParser())
     if a.local:
-        score(LocalParser(model=a.model))
+        parsers.append(LocalParser(model=a.model))
+    for p in parsers:
+        score(p, label="dev")
+        if hasattr(p, "retries"):
+            p.retries = 0
+        score(p, cases=HELDOUT, label="held-out")
