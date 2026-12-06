@@ -44,7 +44,7 @@ python gym_pybullet_drones\examples\pid.py               # drones flying = simul
 
 cd ..\voice-swarm
 pip install -r requirements.txt
-python -m pytest -q                                      # 27 safety tests
+python -m pytest -q                                      # 32 tests (safety + SLAM)
 python scripts\voice_demo.py --script --parser rules     # scripted demo in PyBullet
 ```
 
@@ -62,6 +62,8 @@ Linux works the same way: use `/` paths, and `sudo apt install build-essential p
 | `python voice\voice_client.py --server http://<ip>:8765` | Vision Pro stand-in: mic → text → HTTP |
 | `python scripts\acceptance_test.py --backend pybullet --runs 10` | Stress test: 20 commands × N random starts |
 | `python eval\evaluate.py --llm` | Parser accuracy: rule baseline vs LLM on 23 commands |
+| `python -m pytest -q -rs tests\test_slam_vo.py` | SLAM visual odometry tests (needs `opencv-python`, no dataset) |
+| `python scripts\slam_vo_eval.py <TUM folder> --tum-fr1 --plot vo.png` | Score the VO on a TUM RGB-D sequence (ATE, RPE, plot) |
 
 Without `ANTHROPIC_API_KEY` everything runs offline with the rule parser. For a free local LLM: install [Ollama](https://ollama.com/download), run `ollama pull qwen2.5:7b`, then use `--parser local`. To pick a different Claude model, set `SWARM_LLM_MODEL`.
 
@@ -76,15 +78,19 @@ GET  /state                                 -> {"positions": [[x, y], ...], "cur
 
 | Check | Result |
 |---|---|
-| Safety unit tests | 27/27 pass |
+| Test suite (safety + SLAM) | 32/32 pass (Dec 5, Windows) |
 | Acceptance test, kinematic sim, rule parser | 50 runs × 20 commands: all pass. Worst closest approach 0.428 m; median time to formation 2.7 s |
-| Scripted demo, PyBullet physics, 6 Crazyflies | 7/7 commands; closest approach 0.382 m; 0 collisions; 0 drones left the room |
+| Scripted demo, PyBullet physics, 6 Crazyflies | 7/7 commands; 0 collisions; 0 drones left the room; closest approach 0.382 m (Dec 5 rerun: 0.446 m) |
 | **Acceptance test, PyBullet physics, 6 Crazyflies** | **10 runs × 20 commands: all pass. 0 collisions, 0 drones left the room. Worst closest approach 0.454 m; median time to formation 2.5 s** |
 | Parser accuracy, rule baseline | dev 18/23 · held-out v1 5/8 · **held-out v2 (clean) 4/6** · ~0 ms |
 | Parser accuracy, local LLM (qwen2.5:7b via Ollama, no API key) | dev 16/23 · held-out v1 7/8 · **held-out v2 (clean) 5/6** · ~1.7–1.9 s median on a laptop CPU · invalid plans caught by the validator, none reached the drones |
 | Parser accuracy, Claude | not run (needs an API key); `python eval\\evaluate.py --llm` |
 
 The collision threshold is 0.25 m; formations keep at least 0.45 m between drones.
+
+### SLAM prototype (no-mocap mode, in progress)
+
+`perception/slam/` is a keyframe-based RGB-D visual odometry front end written from scratch with OpenCV and NumPy: ORB features, Hamming matching, PnP RANSAC on depth, and ATE/RPE scoring. On a synthetic 6 DoF drone sequence it tracks 6.8 m with **0.037 m ATE** and no lost frames. It is odometry only (no loop closure yet). **Not tested yet:** feeding it from the PyBullet drone camera, and accuracy on real data (TUM fr1/desk). Details, install and commands: [`perception/README.md`](perception/README.md).
 
 ### Rules vs. local LLM
 
@@ -121,10 +127,10 @@ swarm_core/   schema.py (actions, validator) · parsers.py (LLM + rules) · form
               planner.py · runner.py (threads, metrics, fallback) · command_server.py (HTTP)
 sims/         backends.py (interface, kinematic, Crazyswarm2 sketch) · pybullet_backend.py
 voice/        whisper_listener.py · voice_client.py
-perception/   SLAM "no-mocap mode" (in progress)
+perception/   slam/: RGB-D visual odometry for "no-mocap mode" (in progress)
 scripts/      voice_demo.py · acceptance_test.py · kinematic_demo.py · app_2d.py
 eval/         evaluate.py (parser accuracy)
-tests/        test_safety.py
+tests/        test_safety.py · test_slam_vo.py
 ```
 
 ## Roadmap
@@ -135,6 +141,7 @@ tests/        test_safety.py
 - [x] PyBullet acceptance test: 10 runs × 20 commands, 0 collisions
 - [x] Local LLM evaluation (rules vs qwen2.5:7b, clean held-out set)
 - [x] Voice end-to-end on a laptop mic: Whisper (separate process) → local LLM → PyBullet, ~2–4 s per command
+- [x] RGB-D visual odometry prototype, scored on synthetic data (0.037 m ATE)
 - [ ] **No-mocap mode:** one drone localizes with visual SLAM from its simulated RGB-D camera; measure drift (ATE) against ground truth
 - [ ] Control-barrier-function safety filter in place of the repulsion guard
 - [ ] Crazyswarm2 simulation, then real Crazyflies with motion capture
